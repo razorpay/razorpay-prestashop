@@ -195,21 +195,31 @@ class RZP_Webhook
         // check if a order already present for this cart
         $cart = new Cart($cartId);
 
-        // The amount paid must cover the cart being fulfilled; otherwise a small
-        // payment could be used to fulfil a cart whose contents grew afterwards.
-        $cartAmount = (int) number_format($cart->getOrderTotal(true, Cart::BOTH) * 100, 0, '', '');
-        $paidAmount = isset($data['payload']['payment']['entity']['amount']) ? (int) $data['payload']['payment']['entity']['amount'] : -1;
+        // The order is booked with the amount actually paid, so it can only be
+        // compared with the cart total when both are in the same currency.
+        $paidAmount = isset($data['payload']['payment']['entity']['amount']) ? (int) $data['payload']['payment']['entity']['amount'] : 0;
         $paidCurrency = isset($data['payload']['payment']['entity']['currency']) ? $data['payload']['payment']['entity']['currency'] : null;
         $cartCurrency = new Currency((int) $cart->id_currency);
 
-        if ($paidAmount !== $cartAmount or
+        if ($paidAmount <= 0 or
             $paidCurrency !== $cartCurrency->iso_code)
         {
-            Logger::addLog("Razorpay Webhook: Payment amount or currency does not match cart #$cartId for Razorpay payment_id(:$razorpayPaymentId). Paid: $paidAmount, cart: $cartAmount", 4);
+            Logger::addLog("Razorpay Webhook: Payment amount or currency is invalid for cart #$cartId and Razorpay payment_id(:$razorpayPaymentId). Paid: $paidAmount $paidCurrency, cart currency: " . $cartCurrency->iso_code, 4);
 
-            header('Status: 400 Payment amount does not match cart', true, 400);
+            header('Status: 400 Payment currency does not match cart', true, 400);
 
             exit;
+        }
+
+        // The cart may have changed after the payment was made. The payment is
+        // captured, so the order is still created, but with the amount actually
+        // paid: validateOrder() then sets it to "Payment error" instead of
+        // "Payment accepted", and the merchant decides how to settle it.
+        $cartAmount = (int) number_format($cart->getOrderTotal(true, Cart::BOTH) * 100, 0, '', '');
+
+        if ($paidAmount !== $cartAmount)
+        {
+            Logger::addLog("Razorpay Webhook: Payment amount does not match cart #$cartId for Razorpay payment_id(:$razorpayPaymentId). Paid: $paidAmount, cart: $cartAmount. Order will be created with status Payment error.", 4);
         }
     
         // Fetch the Order ID of this CartId
@@ -276,7 +286,7 @@ class RZP_Webhook
 
             $razorpayPaymentId = $data['payload']['payment']['entity']['id'];
 
-            $amount_paid = number_format($data['payload']['payment']['entity']['amount']/100, "2", ".", "");
+            $amount_paid = number_format($paidAmount / 100, 2, ".", "");
 
             $extraData = array(
                 'transaction_id'    =>  $razorpayPaymentId,
@@ -288,7 +298,7 @@ class RZP_Webhook
             $ret = $this->razorpay->validateOrder(
                 $cart->id,
                 (int) Configuration::get('PS_OS_PAYMENT'),
-                $cart->getOrderTotal(true, Cart::BOTH),
+                (float) $amount_paid,
                 $method,
                 'Payment by Razorpay using ' . $data['payload']['payment']['entity']['method'],
                 $extraData,
