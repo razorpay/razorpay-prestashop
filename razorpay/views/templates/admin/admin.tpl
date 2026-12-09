@@ -20,7 +20,7 @@
       color: blue;
    }
 </style>
-<p><form action='{$requestUri}' method='post'>
+<p><form action='{$requestUri|escape:'html':'UTF-8'}' method='post'>
    <fieldset style='background-color:white;'>
        <legend>
            <img src='../img/admin/edit.gif' />{$modrazorpay}
@@ -35,13 +35,13 @@
             <td width='130'><b>{$modClientLabelKeyId}</b></td>
             </br>
             <td>
-               <input type='text' name='KEY_ID' value='{$modClientValueKeyId}' style='width: 300px;' />
+               <input type='text' name='KEY_ID' value='{$modClientValueKeyId|escape:'html':'UTF-8'}' style='width: 300px;' />
             </td>
          </tr>
          <tr>
             <td width='130'><b>{$modClientLabelKeySecret}</b></td>
             <td>
-               <input type='text' name='KEY_SECRET' value='{$modClientValueKeySecret}' style='width: 300px;' />
+               <input type='text' name='KEY_SECRET' value='{$modClientValueKeySecret|escape:'html':'UTF-8'}' style='width: 300px;' />
             </td>
          </tr>
          <tr>
