@@ -158,6 +158,25 @@ class RZP_Webhook
             exit;
         }
 
+        $cart = new Cart($cartId);
+
+        // The order is booked with the amount actually paid, so it can only be
+        // compared with the cart total when both are in the same currency.
+        // Checked before the row is touched, so a rejected payment leaves no trace.
+        $paidAmount = isset($data['payload']['payment']['entity']['amount']) ? (int) $data['payload']['payment']['entity']['amount'] : 0;
+        $paidCurrency = isset($data['payload']['payment']['entity']['currency']) ? $data['payload']['payment']['entity']['currency'] : null;
+        $cartCurrency = new Currency((int) $cart->id_currency);
+
+        if ($paidAmount <= 0 or
+            $paidCurrency !== $cartCurrency->iso_code)
+        {
+            Logger::addLog("Razorpay Webhook: Payment amount or currency is invalid for cart #$cartId and Razorpay payment_id(:$razorpayPaymentId). Paid: $paidAmount $paidCurrency, cart currency: " . $cartCurrency->iso_code, 4);
+
+            header('Status: 400 Payment currency does not match cart', true, 400);
+
+            exit;
+        }
+
         $setWebhookFirstNotifiedQuery =  "UPDATE `razorpay_sales_order` SET ";
 
         //set the 1st webhook notification time
@@ -188,25 +207,6 @@ class RZP_Webhook
             Logger::addLog("Razorpay Webhook: Order processing is active for cartID: $cartId and Razorpay payment_id(:$razorpayPaymentId) and webhook attempt: " . ((int) $salesOrderData['webhook_count'] + 1), 1);
 
             header('Status: 409 Conflict, too early for processing', true, 409);
-
-            exit;
-        }
-
-        // check if a order already present for this cart
-        $cart = new Cart($cartId);
-
-        // The order is booked with the amount actually paid, so it can only be
-        // compared with the cart total when both are in the same currency.
-        $paidAmount = isset($data['payload']['payment']['entity']['amount']) ? (int) $data['payload']['payment']['entity']['amount'] : 0;
-        $paidCurrency = isset($data['payload']['payment']['entity']['currency']) ? $data['payload']['payment']['entity']['currency'] : null;
-        $cartCurrency = new Currency((int) $cart->id_currency);
-
-        if ($paidAmount <= 0 or
-            $paidCurrency !== $cartCurrency->iso_code)
-        {
-            Logger::addLog("Razorpay Webhook: Payment amount or currency is invalid for cart #$cartId and Razorpay payment_id(:$razorpayPaymentId). Paid: $paidAmount $paidCurrency, cart currency: " . $cartCurrency->iso_code, 4);
-
-            header('Status: 400 Payment currency does not match cart', true, 400);
 
             exit;
         }
@@ -317,7 +317,7 @@ class RZP_Webhook
             }
 
             //update the razorpay_sales_order entry looked up at the start
-            $result = $db->update(
+            $updated = $db->update(
                 'razorpay_sales_order',
                 array(
                     'rzp_payment_id' => pSQL($razorpayPaymentId),
@@ -333,7 +333,15 @@ class RZP_Webhook
                 false // razorpay_sales_order is created without _DB_PREFIX_.
             );
 
-            Logger::addLog("Record inserted in razorpay_sales_order table ", 1);
+            if ($updated === true)
+            {
+                Logger::addLog("Razorpay Webhook: razorpay_sales_order row #$salesOrderId updated with PrestaShop order #" . (int) $this->razorpay->currentOrder, 1);
+            }
+            else
+            {
+                // The PrestaShop order exists, but the row still says order_placed = 0.
+                Logger::addLog("Razorpay Webhook: Failed to update razorpay_sales_order row #$salesOrderId for PrestaShop order #" . (int) $this->razorpay->currentOrder . " and Razorpay payment_id(:$razorpayPaymentId). Error: " . $db->getMsgError(), 3);
+            }
 
         }
         catch (Exception $e)
