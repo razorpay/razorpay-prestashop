@@ -13,7 +13,7 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 - Escape the request URI and key values in the admin settings form.
 
 ### Changed
-- Add an index on `razorpay_sales_order.rzp_order_id`. The upgrade step skips the index if the table is locked for more than 10 seconds; it can then be added manually with `ALTER TABLE razorpay_sales_order ADD INDEX rzp_order_id (rzp_order_id);`.
+- Add an index on `razorpay_sales_order.rzp_order_id`. Run the upgrade during low-traffic hours. If you update the module files by FTP, click **Upgrade** for Razorpay in Module Manager afterwards so the index is created. If the table stays locked for more than 10 seconds, the upgrade skips the index and logs a warning; add it manually with `ALTER TABLE razorpay_sales_order ADD INDEX rzp_order_id (rzp_order_id);`.
 
 ## [2.5.10] - 2026-11-18
 
