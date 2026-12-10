@@ -35,7 +35,14 @@ function upgrade_module_2_5_11($module)
         // holding the table for more than 10 seconds.
         $previousLockWaitTimeout = (int) $db->getValue('SELECT @@SESSION.lock_wait_timeout');
 
-        $db->execute('SET SESSION lock_wait_timeout = 10');
+        // Without the 10-second limit the ALTER could wait for the table for
+        // as long as the server default (often a year), so skip it instead.
+        if ($db->execute('SET SESSION lock_wait_timeout = 10') === false)
+        {
+            PrestaShopLogger::addLog('Razorpay upgrade 2.5.11: index rzp_order_id was not added because lock_wait_timeout could not be set: ' . $db->getMsgError(), 2);
+
+            return true;
+        }
 
         $added = $db->execute('ALTER TABLE `razorpay_sales_order` ADD INDEX `rzp_order_id` (`rzp_order_id`)');
 
