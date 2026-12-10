@@ -5,6 +5,16 @@ Razorpay Prestashop Plugin Changelog
 The format is based on [Keep a Changelog](http://keepachangelog.com/en/1.0.0/)
 and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.html).
 
+## [2.5.11] - 2026-12-10
+
+### Security
+- Bind the order.paid webhook to the cart stored for the Razorpay order instead of the cart ID in payment notes, and harden SQL value handling in the webhook.
+- Create webhook orders with the amount actually paid, so a payment that does not match the cart total is recorded as "Payment error" instead of "Payment accepted"; reject payments in a different currency from the cart.
+- Escape the request URI and key values in the admin settings form.
+
+### Changed
+- Add an index on `razorpay_sales_order.rzp_order_id`. The upgrade step skips the index if the table is locked for more than 10 seconds; it can then be added manually with `ALTER TABLE razorpay_sales_order ADD INDEX rzp_order_id (rzp_order_id);`.
+
 ## [2.5.10] - 2026-11-18
 
 ### Security

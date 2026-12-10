@@ -50,7 +50,7 @@ class Razorpay extends PaymentModule
         $this->name                   = 'razorpay';
         $this->displayName            = 'Razorpay';
         $this->tab                    = 'payments_gateways';
-        $this->version                = '2.5.10';
+        $this->version                = '2.5.11';
         $this->need_instance          = 1;
         $this->ps_versions_compliancy = ['min' => '1.7.0.0', 'max' => _PS_VERSION_];
         $this->display                = true;
@@ -202,7 +202,8 @@ class Razorpay extends PaymentModule
           `webhook_first_notified_at` bigint(20) DEFAULT NULL COMMENT 'Webhook_first_notified_at',
           PRIMARY KEY (`entity_id`),
           UNIQUE KEY `cart_id` (`cart_id`,`rzp_payment_id`),
-          UNIQUE KEY `order_id` (`order_id`)
+          UNIQUE KEY `order_id` (`order_id`),
+          KEY `rzp_order_id` (`rzp_order_id`)
         ) ENGINE=" . _MYSQL_ENGINE_ . " DEFAULT CHARSET=utf8 COMMENT='razorpay_sales_order'
         ");
 
