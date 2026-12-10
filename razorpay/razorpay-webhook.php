@@ -127,66 +127,100 @@ class RZP_Webhook
      */
     protected function orderPaid(array $data)
     {
-        // reference_no (prestashop_cart_id) should be passed in payload
-        $cartId = $data['payload']['payment']['entity']['notes']['prestashop_cart_id'];
-        $rzpOrderId = $data['payload']['order']['entity']['id'];
-        $razorpayPaymentId = $data['payload']['payment']['entity']['id'];
+        $rzpOrderId = isset($data['payload']['order']['entity']['id']) ? (string) $data['payload']['order']['entity']['id'] : '';
+        $razorpayPaymentId = isset($data['payload']['payment']['entity']['id']) ? (string) $data['payload']['payment']['entity']['id'] : '';
 
         $db = \Db::getInstance();
 
-        //verify to entry to razorpay_sales_order table
-        $request = "SELECT `entity_id`, `order_placed`, `webhook_count`, `order_id`, `webhook_first_notified_at` FROM `razorpay_sales_order` WHERE `cart_id` =  $cartId  AND `rzp_order_id` = '" . $rzpOrderId ."'";
+        // The cart to fulfil is bound server-side to the Razorpay order when the
+        // order controller creates it. Payment notes are set by the shopper's
+        // browser and must not decide which cart is fulfilled.
+        $request = "SELECT `entity_id`, `cart_id`, `order_placed`, `webhook_count`, `order_id`, `webhook_first_notified_at` FROM `razorpay_sales_order` WHERE `rzp_order_id` = '" . pSQL($rzpOrderId) . "'";
 
-        $salesOrderData = $db->getRow($request);
+        $salesOrderData = empty($rzpOrderId) ? false : $db->getRow($request);
 
-        if(empty($salesOrderData['entity_id']) === false)
+        if (empty($salesOrderData['entity_id']) === true)
         {
+            Logger::addLog("Razorpay Webhook: No cart found for Razorpay order(:$rzpOrderId) and payment_id(:$razorpayPaymentId)", 3);
 
-            if ($salesOrderData['order_placed'])
-            {
-                 Logger::addLog("Razorpay Webhook: Quote order is inactive for cartID: $cartId and Razorpay payment_id(:$razorpayPaymentId) with PrestaShop OrderID (:" . $salesOrderData['order_id'] . ") ", 1);
+            header('Status: 400 Unknown Razorpay order', true, 400);
 
-                exit;
-            }
-
-            $setWebhookFirstNotifiedQuery =  "UPDATE `razorpay_sales_order` SET ";
-
-            //set the 1st webhook notification time
-            if ($salesOrderData['webhook_count'] < 1)
-            {
-                $firstNotifiedTime = time();
-
-                $setWebhookFirstNotifiedQuery .= "`webhook_first_notified_at` = " . $firstNotifiedTime . ",
-                            `rzp_payment_id` = '$razorpayPaymentId',";
-            }
-            else
-            {
-               $firstNotifiedTime = $salesOrderData['webhook_first_notified_at'];
-            }
-
-            $setWebhookFirstNotifiedQuery .= " `webhook_count` = " . ($salesOrderData['webhook_count'] + 1);
-
-            $setWebhookFirstNotifiedQuery .= " WHERE `entity_id` = " . $salesOrderData['entity_id'];
-
-            $db->execute($setWebhookFirstNotifiedQuery);
-
-
-            $webhookWaitTime = Configuration::get('RAZORPAY_WEBHOOK_WAIT_TIME') ? Configuration::get('RAZORPAY_WEBHOOK_WAIT_TIME') : 300;
-
-            //ignore webhook call for some time as per config, from first webhook call
-            if ((time() - $firstNotifiedTime) < $webhookWaitTime)
-            {
-                Logger::addLog("Razorpay Webhook: Order processing is active for cartID: $cartId and Razorpay payment_id(:$razorpayPaymentId) and webhook attempt: " . ($salesOrderData['webhook_count'] + 1), 1);
-
-                header('Status: 409 Conflict, too early for processing', true, 409);
-
-                exit;
-            }
-
+            exit;
         }
 
-        // check if a order already present for this cart
+        $cartId = (int) $salesOrderData['cart_id'];
+        $salesOrderId = (int) $salesOrderData['entity_id'];
+
+        if ($salesOrderData['order_placed'])
+        {
+             Logger::addLog("Razorpay Webhook: Quote order is inactive for cartID: $cartId and Razorpay payment_id(:$razorpayPaymentId) with PrestaShop OrderID (:" . (int) $salesOrderData['order_id'] . ") ", 1);
+
+            exit;
+        }
+
         $cart = new Cart($cartId);
+
+        // The order is booked with the amount actually paid, so it can only be
+        // compared with the cart total when both are in the same currency.
+        // Checked before the row is touched, so a rejected payment leaves no trace.
+        $paidAmount = isset($data['payload']['payment']['entity']['amount']) ? (int) $data['payload']['payment']['entity']['amount'] : 0;
+        $paidCurrency = isset($data['payload']['payment']['entity']['currency']) ? $data['payload']['payment']['entity']['currency'] : null;
+        $cartCurrency = new Currency((int) $cart->id_currency);
+
+        if ($paidAmount <= 0 or
+            $paidCurrency !== $cartCurrency->iso_code)
+        {
+            Logger::addLog("Razorpay Webhook: Payment amount or currency is invalid for cart #$cartId and Razorpay payment_id(:$razorpayPaymentId). Paid: $paidAmount $paidCurrency, cart currency: " . $cartCurrency->iso_code, 4);
+
+            header('Status: 400 Payment currency does not match cart', true, 400);
+
+            exit;
+        }
+
+        $setWebhookFirstNotifiedQuery =  "UPDATE `razorpay_sales_order` SET ";
+
+        //set the 1st webhook notification time
+        if ($salesOrderData['webhook_count'] < 1)
+        {
+            $firstNotifiedTime = time();
+
+            $setWebhookFirstNotifiedQuery .= "`webhook_first_notified_at` = " . $firstNotifiedTime . ",
+                        `rzp_payment_id` = '" . pSQL($razorpayPaymentId) . "',";
+        }
+        else
+        {
+           $firstNotifiedTime = (int) $salesOrderData['webhook_first_notified_at'];
+        }
+
+        $setWebhookFirstNotifiedQuery .= " `webhook_count` = " . ((int) $salesOrderData['webhook_count'] + 1);
+
+        $setWebhookFirstNotifiedQuery .= " WHERE `entity_id` = " . $salesOrderId;
+
+        $db->execute($setWebhookFirstNotifiedQuery);
+
+
+        $webhookWaitTime = Configuration::get('RAZORPAY_WEBHOOK_WAIT_TIME') ? Configuration::get('RAZORPAY_WEBHOOK_WAIT_TIME') : 300;
+
+        //ignore webhook call for some time as per config, from first webhook call
+        if ((time() - $firstNotifiedTime) < $webhookWaitTime)
+        {
+            Logger::addLog("Razorpay Webhook: Order processing is active for cartID: $cartId and Razorpay payment_id(:$razorpayPaymentId) and webhook attempt: " . ((int) $salesOrderData['webhook_count'] + 1), 1);
+
+            header('Status: 409 Conflict, too early for processing', true, 409);
+
+            exit;
+        }
+
+        // The cart may have changed after the payment was made. The payment is
+        // captured, so the order is still created, but with the amount actually
+        // paid: validateOrder() then sets it to "Payment error" instead of
+        // "Payment accepted", and the merchant decides how to settle it.
+        $cartAmount = (int) number_format($cart->getOrderTotal(true, Cart::BOTH) * 100, 0, '', '');
+
+        if ($paidAmount !== $cartAmount)
+        {
+            Logger::addLog("Razorpay Webhook: Payment amount does not match cart #$cartId for Razorpay payment_id(:$razorpayPaymentId). Paid: $paidAmount, cart: $cartAmount. Order will be created with status Payment error.", 4);
+        }
     
         // Fetch the Order ID of this CartId
         $orderId = Order::getOrderByCartId($cart->id);
@@ -252,7 +286,7 @@ class RZP_Webhook
 
             $razorpayPaymentId = $data['payload']['payment']['entity']['id'];
 
-            $amount_paid = number_format($data['payload']['payment']['entity']['amount']/100, "2", ".", "");
+            $amount_paid = number_format($paidAmount / 100, 2, ".", "");
 
             $extraData = array(
                 'transaction_id'    =>  $razorpayPaymentId,
@@ -264,7 +298,7 @@ class RZP_Webhook
             $ret = $this->razorpay->validateOrder(
                 $cart->id,
                 (int) Configuration::get('PS_OS_PAYMENT'),
-                $cart->getOrderTotal(true, Cart::BOTH),
+                (float) $amount_paid,
                 $method,
                 'Payment by Razorpay using ' . $data['payload']['payment']['entity']['method'],
                 $extraData,
@@ -282,25 +316,31 @@ class RZP_Webhook
                 Logger::addLog("Razorpay payment notes update failed for the webhook of Razorpay payment id: ".$razorpayPaymentId. "with the Error ".$error, 3);
             }
 
-            //add to entry to razorpay_sales_order table
-            $request = "SELECT `entity_id` FROM `razorpay_sales_order` WHERE `cart_id` = " . $cart->id .
-                        " AND `rzp_order_id` = '" . $rzpOrderId ."'";
+            //update the razorpay_sales_order entry looked up at the start
+            $updated = $db->update(
+                'razorpay_sales_order',
+                array(
+                    'rzp_payment_id' => pSQL($razorpayPaymentId),
+                    'amount_paid' => $amount_paid,
+                    'order_id' => (int) $this->razorpay->currentOrder,
+                    'by_webhook' => 1,
+                    'order_placed' => 1,
+                ),
+                '`cart_id` = ' . (int) $cart->id . ' AND `entity_id` = ' . $salesOrderId,
+                1,
+                false,
+                true,
+                false // razorpay_sales_order is created without _DB_PREFIX_.
+            );
 
-            $salesOrderId = $db->getValue($request);
-
-            if(empty($salesOrderId) === false)
+            if ($updated === true)
             {
-               $request =  "UPDATE `razorpay_sales_order`
-                            SET `rzp_payment_id` = '$razorpayPaymentId',
-                            `amount_paid` = $amount_paid,
-                            `order_id` = " . $this->razorpay->currentOrder . ",
-                            `by_webhook` = 1,
-                            `order_placed` = 1
-                            WHERE `cart_id` = " . $cart->id . " AND `entity_id` = $salesOrderId";
-
-                $result = $db->execute($request);
-
-                Logger::addLog("Record inserted in razorpay_sales_order table ", 1);
+                Logger::addLog("Razorpay Webhook: razorpay_sales_order row #$salesOrderId updated with PrestaShop order #" . (int) $this->razorpay->currentOrder, 1);
+            }
+            else
+            {
+                // The PrestaShop order exists, but the row still says order_placed = 0.
+                Logger::addLog("Razorpay Webhook: Failed to update razorpay_sales_order row #$salesOrderId for PrestaShop order #" . (int) $this->razorpay->currentOrder . " and Razorpay payment_id(:$razorpayPaymentId). Error: " . $db->getMsgError(), 3);
             }
 
         }
