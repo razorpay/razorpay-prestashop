@@ -10,10 +10,20 @@ class RazorpayValidationModuleFrontController extends ModuleFrontController
     {
         global $cookie;
 
-        $key_id            = Configuration::get('RAZORPAY_KEY_ID');
-        $key_secret        = Configuration::get('RAZORPAY_KEY_SECRET');
+        $paymentId = Tools::getValue('razorpay_payment_id');
+        $signature = Tools::getValue('razorpay_signature');
 
-        $paymentId = $_REQUEST['razorpay_payment_id'];
+        // Reached without a completed checkout (cancelled payment, back button, direct hit).
+        if (empty($paymentId) or empty($signature))
+        {
+            $this->errors[] = $this->module->getTranslator()->trans(
+                'Payment was not completed. Please try again.',
+                array(),
+                'Modules.Razorpay.Shop'
+            );
+            $this->redirectWithNotifications($this->context->link->getPageLink('order', true));
+            exit;
+        }
 
         $requestedCartId = filter_var(
             isset($_REQUEST['cart_id']) ? $_REQUEST['cart_id'] : null,
@@ -64,7 +74,8 @@ class RazorpayValidationModuleFrontController extends ModuleFrontController
 
         $currency = $this->context->currency;
 
-        $api = new Api($key_id, $key_secret);
+        // Not kept in locals: debug-mode error pages print them.
+        $api = new Api(Configuration::get('RAZORPAY_KEY_ID'), Configuration::get('RAZORPAY_KEY_SECRET'));
 
         $api->setAppDetails('Prestashop', $this->module->version);
 
@@ -78,8 +89,8 @@ class RazorpayValidationModuleFrontController extends ModuleFrontController
                 session_start();
                 $attributes = array(
                     'razorpay_order_id' => isset($_SESSION['rzp_order_id']) ? $_SESSION['rzp_order_id'] : null,
-                    'razorpay_payment_id' => $_REQUEST['razorpay_payment_id'],
-                    'razorpay_signature' => $_POST['razorpay_signature']
+                    'razorpay_payment_id' => $paymentId,
+                    'razorpay_signature' => $signature
                 );
 
                 if (isset($_SESSION['rzp_order_id']) === false)
