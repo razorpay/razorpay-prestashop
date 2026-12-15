@@ -5,6 +5,14 @@ Razorpay Prestashop Plugin Changelog
 The format is based on [Keep a Changelog](http://keepachangelog.com/en/1.0.0/)
 and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+- Send the customer back to checkout with an error when the validation page is opened without a Razorpay payment ID or signature, instead of failing with "Undefined index: razorpay_payment_id" (#57).
+
+### Security
+- Stop holding the API key secret in a local variable in the validation controller, so a debug-mode error page cannot print it.
+
 ## [2.5.11] - 2026-12-10
 
 ### Security
